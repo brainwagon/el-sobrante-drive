@@ -46,6 +46,7 @@ This is not for navigation.
 
 ## Sources and licences
 
+- The code (`index.html`, `sim.js` and `work/`) is under the [MIT License](LICENSE). It does not cover the data in `data/`, which has the terms below.
 - Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), and [Overture Maps Foundation](https://overturemaps.org).
   The map data in `data/world.js` is derived from these and is available under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
 - Elevation and lidar: USGS 3D Elevation Program (survey CA NoCAL Wildfires B5b 2018). Aerial photos: USGS / USDA NAIP. Both are public domain.
