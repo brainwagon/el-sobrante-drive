@@ -1,0 +1,54 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { D, hAt, rng } from './data.js';
+const paint = (g, c) => { g = g.index ? g.toNonIndexed() : g; const n = g.attributes.position.count, a = new Float32Array(n*3); for (let i = 0; i < n; i++) a.set(c, i*3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv'); return g; };
+const box = (w, h, l, x, y, z, c) => paint(new THREE.BoxGeometry(w, h, l).translate(x, y, z), c), cyl = (r0, r1, h, x, y, z, c, s = 8) => paint(new THREE.CylinderGeometry(r1, r0, h, s).translate(x, y, z), c);
+export function textTex(lines, o){
+  const c = document.createElement('canvas'); c.width = o.w; c.height = o.h; const g = c.getContext('2d'); if (o.bg) { g.fillStyle = o.bg; g.beginPath(); g.roundRect(0, 0, o.w, o.h, o.rad || 0); g.fill(); } if (o.border) { g.strokeStyle = o.border; g.lineWidth = 6; g.beginPath(); g.roundRect(5, 5, o.w-10, o.h-10, o.rad || 0); g.stroke(); }
+  g.fillStyle = o.fg || '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; lines.forEach((t, i) => { let f = o.size; do { g.font = `600 ${f}px "Helvetica Neue",Arial,sans-serif`; f -= 2; } while (g.measureText(t).width > o.w-30 && f > 10); g.fillText(t, o.w/2, o.h*(i+.5)/lines.length+2); });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+export class Props {
+  constructor(scene){
+    this.scene = scene; this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .75, metalness: .1 }); this.solid = new Map(); const m = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    const inst = (g, L, mat = this.mat, sh = true) => { const cells = new Map(); for (const p of L) { const k = Math.floor(p[0]/800)+','+Math.floor(p[1]/800); (cells.get(k) || cells.set(k, []).get(k)).push(p); } for (const l of cells.values()) { const o = new THREE.InstancedMesh(g, mat, l.length); l.forEach(([x, z, h, dy = 0], i) => o.setMatrixAt(i, m.compose(new THREE.Vector3(x, hAt(x, z)+dy, z), q.setFromAxisAngle(Y, h), one))); o.castShadow = sh; o.computeBoundingSphere(); scene.add(o); } };
+    const pole = (x, z, r = .16) => { const k = Math.floor(x/12)+','+Math.floor(z/12); (D.trunks.get(k) || D.trunks.set(k, []).get(k)).push(x, z, r); };
+    // stop signs: face back toward the approaching driver
+    const st = D.props.filter(p => p[0] === 'stop'), oct = new THREE.CircleGeometry(.4, 8, Math.PI/8).rotateY(Math.PI).translate(0, 2.35, -.04);
+    inst(mergeGeometries([cyl(.035, .035, 2.6, 0, 1.3, 0, [.5, .5, .5]), paint(new THREE.CircleGeometry(.4, 8, Math.PI/8).translate(0, 2.35, .035), [.6, .6, .6])]), st.map(p => [p[1], p[2], p[3]]));
+    const sc = textTex(['STOP'], { w: 256, h: 256, bg: '#b3121d', size: 92 }); inst(oct, st.map(p => [p[1], p[2], p[3]]), new THREE.MeshStandardMaterial({ map: sc, roughness: .5 }), false); st.forEach(p => pole(p[1], p[2], .08));
+    // traffic signals
+    const sg = this.sig = D.props.filter(p => p[0] === 'signal'); const dark = [.04, .045, .04], gal = [.45, .46, .47];
+    const heads = [[0, 3.2, 0], [4.6, 5.6, 0]]; // second hangs on the mast arm over the road (+x is left of the driver)
+    inst(mergeGeometries([cyl(.13, .09, 6, 0, 3, 0, gal), box(5.4, .12, .12, 2.6, 5.95, 0, gal), ...heads.map(([x, y, z]) => box(.42, 1.15, .28, x, y, z, dark))]), sg.map(p => [p[1], p[2], p[3]])); sg.forEach(p => pole(p[1], p[2]));
+    this.lamps = ['#ff2a18', '#ffb000', '#1cff6a'].map((c, i) => { const g = mergeGeometries(heads.map(([x, y, z]) => new THREE.CircleGeometry(.13, 14).rotateY(Math.PI).translate(x, y+.35-i*.35, z-.15))), o = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: c, toneMapped: false }), sg.length || 1); o.frustumCulled = false; scene.add(o); return o; });
+    // generic street lights and power poles (positions are plausible, not surveyed)
+    const L = [], P = []; this.lightPos = []; const o = {}, r = rng(3); this.wires = [];
+    for (const e of D.edges) {
+      if (e.dens > 2 && ['residential', 'tertiary', 'secondary', 'primary'].includes(e.cls) && !e.one) { let k = 0; for (let s = 18; s < e.len-8; s += 46, k++) { D.along(e, s, o); const sd = k%2 ? 1 : -1, off = (e.w/2+.7)*sd, x = o.x-o.dz*off, z = o.z+o.dx*off, n = D.nearest(x, z, f => f !== e, 1); if (n && n.d < n.e.w/2+.6) continue; L.push([x, z, Math.atan2(-(-o.dz*sd), -(o.dx*sd))]); this.lightPos.push([x, z, o.dz*sd, -o.dx*sd]); pole(x, z, .1); } }
+      if (['tertiary', 'secondary'].includes(e.cls) && !e.one && e.len > 70) { let prev = null; for (let s = 6; s < e.len; s += 42) { D.along(e, s, o); const off = -(e.w/2+3), x = o.x-o.dz*off, z = o.z+o.dx*off, n = D.nearest(x, z, null, 1); if (n && n.d < n.e.w/2+.5) { prev = null; continue; } P.push([x, z, Math.atan2(o.dx, o.dz)]); pole(x, z); const y = hAt(x, z)+9.6, c = [x, y, z, -o.dz, o.dx]; if (prev) for (const a of [-1, 0, 1]) { let lx, ly, lz; for (let i = 0; i <= 6; i++) { const t = i/6, X = prev[0]+(x-prev[0])*t+a*o.dz*-1.05, Y_ = prev[1]+(y-prev[1])*t-1.1*4*t*(1-t), Z = prev[2]+(z-prev[2])*t+a*o.dx*1.05; if (i) this.wires.push(lx, ly, lz, X, Y_, Z); lx = X; ly = Y_; lz = Z; } } prev = c; } }
+    }
+    inst(mergeGeometries([cyl(.09, .055, 7.4, 0, 3.7, 0, gal), box(.07, .07, 1.9, 0, 7.4, .9, gal), box(.22, .1, .55, 0, 7.36, 1.9, [.6, .6, .6])]), L); this.bulb = new THREE.MeshBasicMaterial({ color: 0x555550 }); inst(new THREE.BoxGeometry(.18, .03, .46).translate(0, 7.3, 1.9), L, this.bulb, false);
+    this.poolM = new THREE.MeshBasicMaterial({ map: this.glow(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6, side: THREE.DoubleSide }); { const cells = new Map(); for (const [x, z, h] of L) { const k = Math.floor(x/800)+','+Math.floor(z/800); let g = cells.get(k); if (!g) cells.set(k, g = { p: [], u: [], i: [] }); const cx = x+Math.sin(h)*2, cz = z+Math.cos(h)*2, b = g.p.length/3; for (let j = 0; j < 7; j++) for (let i = 0; i < 7; i++) { const X = cx+(i-3)*3.4, Z = cz+(j-3)*3.4; g.p.push(X, hAt(X, Z)+.17, Z); g.u.push(i/6, j/6); if (i < 6 && j < 6) { const a = b+j*7+i; g.i.push(a, a+7, a+1, a+1, a+7, a+8); } } } for (const g of cells.values()) { const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(g.p, 3)); q.setAttribute('uv', new THREE.Float32BufferAttribute(g.u, 2)); q.setIndex(g.i); const o = new THREE.Mesh(q, this.poolM); o.renderOrder = 2; scene.add(o); } };
+    const wood = [.27, .2, .14]; inst(mergeGeometries([cyl(.17, .11, 10.4, 0, 5.2, 0, wood, 7), box(2.5, .12, .1, 0, 9.5, 0, wood)]), P);
+    const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(this.wires, 3)); scene.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: 0x15171a, transparent: true, opacity: .55 })));
+    this.names = D.props.filter(p => p[0] === 'name'); this.live = new Map();
+    // distant label sprites for places
+    this.spr = D.places.filter(p => p[1] !== 'peak').map(([n, k, x, z]) => { const w = 60+n.length*24, t = textTex([n], { w, h: 72, bg: 'rgba(18,28,34,.78)', rad: 16, size: 38 }), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false })); s.position.set(x, hAt(x, z)+13, z); s.userData.r = w/72; s.visible = false; scene.add(s); return s; }); this.labels = true;
+    this.addrM = new Map();
+  }
+  glow(){ const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), q = g.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, 'rgba(255,205,140,.75)'); q.addColorStop(.5, 'rgba(255,190,120,.22)'); q.addColorStop(1, 'rgba(255,180,110,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); }
+  phase(h, t){ const a = Math.abs(Math.sin(h)) > .707, u = ((t+(a ? 15 : 0)) % 30); return u < 11 ? 2 : u < 14 ? 1 : 0; }
+  setNight(n){ this.poolM.visible = n > .02; this.bulb.color.setRGB(.3+n*2.2, .3+n*1.7, .28+n*1.0); this.poolM.opacity = n; }
+  update(t, x, z, cam){
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), s = new THREE.Vector3(1, 1, 1), z0 = new THREE.Vector3(0, 0, 0); if (this.lt === undefined || t-this.lt > .25) { this.lt = t; this.sig.forEach((p, i) => { const k = this.phase(p[3], t); this.lamps.forEach((l, j) => l.setMatrixAt(i, m.compose(new THREE.Vector3(p[1], hAt(p[1], p[2]), p[2]), q.setFromAxisAngle(Y, p[3]), j === k ? s : z0))); }); this.lamps.forEach(l => l.instanceMatrix.needsUpdate = true); }
+    for (const l of this.spr) { const d = l.position.distanceTo(cam); l.visible = this.labels && d < 420 && d > 8; if (l.visible) { const k = Math.max(1.1, d*.028); l.scale.set(k*l.userData.r, k, 1); } }
+    if (this.nx === undefined || Math.hypot(x-this.nx, z-this.nz) > 15) { this.nx = x; this.nz = z;
+      for (const [p, o] of this.live) if (Math.hypot(p[1]-x, p[2]-z) > 210) { this.scene.remove(o); o.traverse(c => { c.geometry?.dispose(); if (Array.isArray(c.material)) c.material.forEach(m => { m.map?.dispose(); m.dispose(); }); }); this.live.delete(p); }
+      for (const p of this.names) if (!this.live.has(p) && Math.hypot(p[1]-x, p[2]-z) < 170) { const g = new THREE.Group(); g.position.set(p[1], hAt(p[1], p[2]), p[2]); const po = new THREE.Mesh(cyl(.035, .035, 3, 0, 1.5, 0, [.5, .5, .5]), this.mat); po.castShadow = true; g.add(po);
+        [[p[4], p[3], 2.95], [p[5], p[6], 2.72]].forEach(([n, h, y]) => { const w = Math.min(1.5, .35+n.length*.062), b = new THREE.Mesh(new THREE.BoxGeometry(.025, .21, w), (() => { const f = new THREE.MeshStandardMaterial({ map: textTex([n], { w: 512, h: Math.round(512*.21/w), bg: '#14603c', border: '#e8efe9', size: 60 }), roughness: .5 }), e = new THREE.MeshStandardMaterial({ color: 0x14603c }); return [f, f, e, e, e, e]; })()); b.rotation.y = h; b.position.y = y; g.add(b); }); this.scene.add(g); this.live.set(p, g); }
+    }
+    if (this.showAddr) { const near = D.addr.map(a => [Math.hypot(a[2]-x, a[3]-z), a]).filter(a => a[0] < 75).sort((a, b) => a[0]-b[0]).slice(0, 24), keep = new Set(near.map(a => a[1])); for (const [a, o] of this.addrM) if (!keep.has(a)) { this.scene.remove(o); o.material.map.dispose(); this.addrM.delete(a); } for (const [, a] of near) if (!this.addrM.has(a)) { const o = new THREE.Sprite(new THREE.SpriteMaterial({ map: textTex([a[0]], { w: 160, h: 64, bg: 'rgba(250,248,240,.9)', fg: '#22303a', rad: 12, size: 42 }), depthWrite: false, fog: false })); o.position.set(a[2], hAt(a[2], a[3])+7.5, a[3]); o.scale.set(2.6, 1.05, 1); this.scene.add(o); this.addrM.set(a, o); } }
+    else if (this.addrM.size) { for (const [, o] of this.addrM) { this.scene.remove(o); o.material.map.dispose(); } this.addrM.clear(); }
+  }
+}
